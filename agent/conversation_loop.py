@@ -1193,7 +1193,17 @@ def run_conversation(
                             else:
                                 # output_text fallback: stream backfill may have failed
                                 # but normalize can still recover from output_text
-                                _out_text = getattr(response, "output_text", None)
+                                try:
+                                    _out_text = getattr(response, "output_text", None)
+                                except (TypeError, AttributeError):
+                                    # The OpenAI SDK's ``Response.output_text`` is a
+                                    # computed property that iterates ``self.output``
+                                    # with no None-guard; the chatgpt.com/backend-api/
+                                    # codex backend can return ``output=None`` (not an
+                                    # empty list), so reading the property raises
+                                    # ``TypeError: 'NoneType' object is not iterable``.
+                                    # Treat as no recoverable text.
+                                    _out_text = None
                                 _out_text_stripped = _out_text.strip() if isinstance(_out_text, str) else ""
                                 if _out_text_stripped:
                                     logger.debug(
@@ -2291,6 +2301,7 @@ def run_conversation(
                     error_type,
                     agent._client_log_context(),
                     _error_summary,
+                    exc_info=True,
                 )
 
                 _provider = getattr(agent, "provider", "unknown")

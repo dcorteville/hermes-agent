@@ -245,7 +245,7 @@ def run_codex_stream(agent, api_kwargs: dict, client: Any = None, on_first_delta
                 # but get_final_response() can return an empty output list.
                 # Backfill from collected items or synthesize from deltas.
                 _out = getattr(final_response, "output", None)
-                if isinstance(_out, list) and not _out:
+                if _out is None or (isinstance(_out, list) and not _out):
                     if collected_output_items:
                         final_response.output = list(collected_output_items)
                         logger.debug(
@@ -277,6 +277,27 @@ def run_codex_stream(agent, api_kwargs: dict, client: Any = None, on_first_delta
                 continue
             logger.debug(
                 "Codex Responses stream transport failed; falling back to create(stream=True). %s error=%s",
+                agent._client_log_context(),
+                exc,
+            )
+            return agent._run_codex_create_stream_fallback(api_kwargs, client=active_client)
+        except TypeError as exc:
+            # The OpenAI SDK's high-level ``responses.stream()`` accumulator
+            # (lib/_parsing/_responses.py:parse_response and the
+            # Response.output_text property) iterates ``response.output``
+            # without a None-guard. The chatgpt.com/backend-api/codex backend
+            # can emit a snapshot whose ``output`` is null, raising
+            # ``TypeError: 'NoneType' object is not iterable`` either during
+            # ``for event in stream`` or at ``get_final_response()``. This is a
+            # deterministic SDK/backend schema mismatch, so retrying the same
+            # ``.stream()`` is pointless; route to the lower-level
+            # ``create(stream=True)`` fallback, which parses events manually
+            # with full guards and never runs the buggy accumulator. Regression
+            # observed 2026-05-26 (provider=openai-codex, model=gpt-5.5,
+            # openai SDK 2.24.0).
+            logger.debug(
+                "Codex Responses stream accumulator raised TypeError; falling "
+                "back to create(stream=True). %s error=%s",
                 agent._client_log_context(),
                 exc,
             )
@@ -408,7 +429,7 @@ def run_codex_create_stream_fallback(agent, api_kwargs: dict, client: Any = None
             if terminal_response is not None:
                 # Backfill empty output from collected stream events
                 _out = getattr(terminal_response, "output", None)
-                if isinstance(_out, list) and not _out:
+                if _out is None or (isinstance(_out, list) and not _out):
                     if collected_output_items:
                         terminal_response.output = list(collected_output_items)
                         logger.debug(
